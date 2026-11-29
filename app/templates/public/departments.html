@@ -3,7 +3,7 @@
 {% block title %}{{ t('nav_departments') }} | {{ t('app_name') }}{% endblock %}
 
 {% block content %}
-<div class="container" style="padding: 4rem 2rem;">
+<div class="container public-page-section" style="padding: 4rem 2rem;">
   <div style="text-align: center; margin-bottom: 3.5rem;">
     <h1 style="font-size: 2.4rem; font-weight: 800; color: var(--text-primary); margin-bottom: 0.75rem;">
       {{ tr('Municipal Service Departments') }}
@@ -13,7 +13,7 @@
     </p>
   </div>
 
-  <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 1.75rem;">
+  <div class="dept-showcase-grid" style="gap: 1.75rem;">
     {% for dept in departments %}
       <div class="card" style="padding: 1.75rem; display: flex; flex-direction: column; justify-content: space-between;">
         <div>

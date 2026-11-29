@@ -2,6 +2,7 @@
 
 document.addEventListener('DOMContentLoaded', () => {
   const notifToggleBtn = document.getElementById('notifToggleBtn');
+  const mobileDashNotifBtn = document.getElementById('mobileDashNotifBtn');
   const notifMenu = document.getElementById('notifMenu');
   const notifBadge = document.getElementById('notifBadge');
   const notifList = document.getElementById('notifList');
@@ -27,8 +28,8 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   // 1. Notification Bell Dropdown Controller (Works on both Navbar & Dashboard Sidebar)
-  if (notifToggleBtn && notifMenu) {
-    notifToggleBtn.addEventListener('click', (e) => {
+  if ((notifToggleBtn || mobileDashNotifBtn) && notifMenu) {
+    const toggleNotifMenu = (e) => {
       e.stopPropagation();
       const isShowing = notifMenu.classList.contains('show');
       if (isShowing) {
@@ -37,10 +38,15 @@ document.addEventListener('DOMContentLoaded', () => {
         notifMenu.classList.add('show');
         loadNotifications(false);
       }
-    });
+    };
+
+    if (notifToggleBtn) notifToggleBtn.addEventListener('click', toggleNotifMenu);
+    if (mobileDashNotifBtn) mobileDashNotifBtn.addEventListener('click', toggleNotifMenu);
 
     document.addEventListener('click', (e) => {
-      if (!notifMenu.contains(e.target) && !notifToggleBtn.contains(e.target)) {
+      const clickedToggle = (notifToggleBtn && notifToggleBtn.contains(e.target)) ||
+        (mobileDashNotifBtn && mobileDashNotifBtn.contains(e.target));
+      if (!notifMenu.contains(e.target) && !clickedToggle) {
         notifMenu.classList.remove('show');
       }
     });
@@ -160,16 +166,19 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function updateBadge(count) {
-    if (notifBadge) {
+    const badges = [];
+    if (notifBadge) badges.push(notifBadge);
+    document.querySelectorAll('.mobile-dash-notif-badge').forEach(b => badges.push(b));
+    badges.forEach(badgeEl => {
       if (count > 0) {
-        notifBadge.textContent = count > 99 ? '99+' : String(count);
-        notifBadge.style.display = 'inline-flex';
-        notifBadge.classList.add('badge-pulse');
+        badgeEl.textContent = count > 99 ? '99+' : String(count);
+        badgeEl.style.display = 'inline-flex';
+        badgeEl.classList.add('badge-pulse');
       } else {
-        notifBadge.style.display = 'none';
-        notifBadge.classList.remove('badge-pulse');
+        badgeEl.style.display = 'none';
+        badgeEl.classList.remove('badge-pulse');
       }
-    }
+    });
     updateSidebarBadge(count);
   }
 

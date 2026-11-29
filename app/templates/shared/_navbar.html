@@ -19,6 +19,34 @@
       <li><a href="{{ url_for('public.departments') }}" class="nav-link {% if request.endpoint == 'public.departments' %}active{% endif %}" {% if request.endpoint == 'public.departments' %}aria-current="page"{% endif %}>{{ t('nav_departments') }}</a></li>
       <li><a href="{{ url_for('public.track') }}" class="nav-link {% if request.endpoint == 'public.track' %}active{% endif %}" {% if request.endpoint == 'public.track' %}aria-current="page"{% endif %}>{{ t('nav_track') }}</a></li>
       <li><a href="{{ url_for('public.contact') }}" class="nav-link {% if request.endpoint == 'public.contact' %}active{% endif %}" {% if request.endpoint == 'public.contact' %}aria-current="page"{% endif %}>{{ t('nav_contact') }}</a></li>
+      <li class="mobile-nav-divider" aria-hidden="true"></li>
+      {% if current_user %}
+        <li class="mobile-nav-menu-item">
+          {% if current_user.is_admin %}
+            <a href="{{ url_for('admin.dashboard') }}" class="nav-link mobile-nav-cta-primary">{{ tr('Admin Console') }}</a>
+          {% elif current_user.is_officer %}
+            <a href="{{ url_for('officer.dashboard') }}" class="nav-link mobile-nav-cta-primary">{{ tr('Officer Console') }}</a>
+          {% elif current_user.is_worker %}
+            <a href="{{ url_for('worker.dashboard') }}" class="nav-link mobile-nav-cta-primary">{{ tr('Worker Console') }}</a>
+          {% else %}
+            <a href="{{ url_for('citizen.dashboard') }}" class="nav-link mobile-nav-cta-primary">{{ t('nav_dashboard') }}</a>
+          {% endif %}
+        </li>
+        <li class="mobile-nav-menu-item">
+          <a href="{{ url_for('auth.logout') }}" class="nav-link mobile-nav-cta-secondary"
+            data-confirm-title="{{ dt('Sign Out of Portal') }}"
+            data-confirm="{{ dt('Are you sure you want to end your current session and sign out?') }}"
+            data-confirm-btn="{{ tr('Sign Out') }}"
+            data-confirm-variant="warning">{{ tr('Sign Out') }}</a>
+        </li>
+      {% else %}
+        <li class="mobile-nav-menu-item">
+          <a href="{{ url_for('auth.login') }}" class="nav-link mobile-nav-cta-secondary {% if request.endpoint == 'auth.login' %}active{% endif %}">{{ t('nav_login') }}</a>
+        </li>
+        <li class="mobile-nav-menu-item">
+          <a href="{{ url_for('auth.register') }}" class="nav-link mobile-nav-cta-primary {% if request.endpoint == 'auth.register' %}active{% endif %}">{{ t('nav_register') }}</a>
+        </li>
+      {% endif %}
     </ul>
 
     <!-- Right Section: Action Controls -->
@@ -85,8 +113,8 @@
         </a>
       {% else %}
         <!-- Unauthenticated Authentication Controls -->
-        <a href="{{ url_for('auth.login') }}" class="btn btn-secondary btn-sm">{{ t('nav_login') }}</a>
-        <a href="{{ url_for('auth.register') }}" class="btn btn-primary btn-sm">{{ t('nav_register') }}</a>
+        <a href="{{ url_for('auth.login') }}" class="btn btn-secondary btn-sm nav-auth-btn">{{ t('nav_login') }}</a>
+        <a href="{{ url_for('auth.register') }}" class="btn btn-primary btn-sm nav-auth-btn">{{ t('nav_register') }}</a>
       {% endif %}
 
       <!-- Mobile Hamburger Toggle -->

@@ -99,13 +99,28 @@
     });
   };
 
-  // Modal & Persistent Alert Popup Controllers (Exposed synchronously so template DOMContentLoaded listeners always see them)
+  // Scroll-Lock Guard & Modal Controllers (Never leaves background locked permanently)
+  window.syncScrollLock = function() {
+    const sidebar = document.getElementById('dashboardSidebar');
+    const drawerOpen = Boolean(sidebar && sidebar.classList.contains('mobile-open') && window.innerWidth <= 1023);
+    const modalOpen = Array.from(document.querySelectorAll('.modal-overlay')).some(m =>
+      m.classList.contains('show') || (m.style.display && m.style.display !== 'none')
+    );
+    document.body.style.overflow = '';
+    if (drawerOpen || modalOpen) {
+      document.body.classList.add('scf-scroll-locked');
+    } else {
+      document.body.classList.remove('scf-scroll-locked');
+    }
+  };
+
   window.openModal = function(id) {
     const modal = document.getElementById(id);
     if (!modal) return;
     modal.classList.add('modal-overlay');
     modal.classList.add('show');
     modal.style.display = 'flex';
+    window.syncScrollLock();
     if (window.lucide) {
       lucide.createIcons();
     }
@@ -117,6 +132,7 @@
     modal.classList.remove('show');
     setTimeout(() => {
       modal.style.display = 'none';
+      window.syncScrollLock();
     }, 220);
   };
 
@@ -135,6 +151,7 @@
     modal.classList.remove('show');
     setTimeout(() => {
       modal.style.display = 'none';
+      if (window.syncScrollLock) window.syncScrollLock();
       if (typeof cb === 'function') {
         try { cb(); } catch (_) {}
       } else if (prevFocus && typeof prevFocus.focus === 'function') {
@@ -206,6 +223,7 @@
     }
 
     modal.style.display = 'flex';
+    if (window.syncScrollLock) window.syncScrollLock();
     requestAnimationFrame(() => {
       modal.classList.add('show');
       if (closeBtn) closeBtn.focus();
@@ -1058,6 +1076,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (window.formatLocalTimes) window.formatLocalTimes(dashContent);
       if (window.applyI18nToDOM) window.applyI18nToDOM(dashContent);
       if (window.rebindUserCreateModalForms) window.rebindUserCreateModalForms();
+      if (window.enhanceResponsiveTables) window.enhanceResponsiveTables(dashContent);
       dashContent.scrollTop = prevScrollTop;
       window.scrollTo(0, prevWinY);
       requestAnimationFrame(() => dashContent.classList.remove('is-swapping'));
@@ -1354,7 +1373,33 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  // 11. Mobile Navigation & Drawer
+  // 11. Mobile Navigation, Drawer & Responsive Tables
+  window.enhanceResponsiveTables = function(rootEl) {
+    (rootEl || document).querySelectorAll('.table-responsive table.table').forEach((table) => {
+      if (table.classList.contains('no-mobile-cards') || table.classList.contains('policy-table')) return;
+      const ths = Array.from(table.querySelectorAll('thead tr th'));
+      if (ths.length < 2) return;
+      const headers = ths.map((th) => (th.textContent || '').replace(/\s+/g, ' ').trim());
+      table.classList.add('mobile-cards-table');
+      table.querySelectorAll('tbody tr').forEach((tr) => {
+        const tds = Array.from(tr.children).filter((el) => el.tagName === 'TD');
+        tds.forEach((td, idx) => {
+          if (td.hasAttribute('colspan')) {
+            td.setAttribute('data-no-label', '1');
+            return;
+          }
+          const lbl = headers[idx] || '';
+          if (lbl) {
+            td.setAttribute('data-label', lbl);
+          } else {
+            td.setAttribute('data-no-label', '1');
+          }
+        });
+      });
+    });
+  };
+  window.enhanceResponsiveTables(document);
+
   const mobileToggle = document.getElementById('mobileNavToggle');
   const navLinks = document.querySelector('.nav-links');
   if (mobileToggle) {
@@ -1372,6 +1417,13 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     if (navLinks) {
+      navLinks.addEventListener('click', (e) => {
+        const navItem = e.target.closest('a.nav-link');
+        if (navItem && navLinks.classList.contains('mobile-open')) {
+          navLinks.classList.remove('mobile-open');
+          mobileToggle.setAttribute('aria-expanded', 'false');
+        }
+      });
       document.addEventListener('click', (e) => {
         if (navLinks.classList.contains('mobile-open') && !navLinks.contains(e.target) && !mobileToggle.contains(e.target)) {
           navLinks.classList.remove('mobile-open');
@@ -1380,6 +1432,12 @@ document.addEventListener('DOMContentLoaded', () => {
       });
       document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape' && navLinks.classList.contains('mobile-open')) {
+          navLinks.classList.remove('mobile-open');
+          mobileToggle.setAttribute('aria-expanded', 'false');
+        }
+      });
+      window.addEventListener('resize', () => {
+        if (window.innerWidth > 900 && navLinks.classList.contains('mobile-open')) {
           navLinks.classList.remove('mobile-open');
           mobileToggle.setAttribute('aria-expanded', 'false');
         }
@@ -1447,7 +1505,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (m.id === 'scfPersistentAlertModal' || m.id === 'sccmtConfirmModal' || m.querySelector('form')) return;
         if (m.classList.contains('show') || m.style.display === 'block' || m.style.display === 'flex') {
           m.classList.remove('show');
-          setTimeout(() => { m.style.display = 'none'; }, 220);
+          setTimeout(() => { m.style.display = 'none'; if (window.syncScrollLock) window.syncScrollLock(); }, 220);
         }
       });
     }
@@ -1461,7 +1519,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (persistentAlert && persistentAlert.classList.contains('show')) return;
       if (e.target === modal) {
         modal.classList.remove('show');
-        setTimeout(() => { modal.style.display = 'none'; }, 220);
+        setTimeout(() => { modal.style.display = 'none'; if (window.syncScrollLock) window.syncScrollLock(); }, 220);
       }
     });
   });
@@ -1703,19 +1761,35 @@ document.addEventListener('DOMContentLoaded', () => {
   window.toggleMobileSidebar = function(open) {
     if (!sidebar) return;
     const shouldOpen = (open !== undefined) ? open : !sidebar.classList.contains('mobile-open');
+    const triggerBtn = document.querySelector('.mobile-sidebar-trigger');
     if (shouldOpen) {
       sidebar.classList.add('mobile-open');
       if (sidebarBackdrop) sidebarBackdrop.classList.add('mobile-open');
-      document.body.style.overflow = 'hidden';
+      if (triggerBtn) triggerBtn.setAttribute('aria-expanded', 'true');
     } else {
       sidebar.classList.remove('mobile-open');
       if (sidebarBackdrop) sidebarBackdrop.classList.remove('mobile-open');
-      document.body.style.overflow = '';
+      if (triggerBtn) triggerBtn.setAttribute('aria-expanded', 'false');
     }
+    if (window.syncScrollLock) window.syncScrollLock();
     if (window.lucide) {
       lucide.createIcons();
     }
   };
+
+  if (sidebar) {
+    sidebar.addEventListener('click', (e) => {
+      const navLink = e.target.closest('a.sidebar-link[href]');
+      if (navLink && window.innerWidth <= 1023 && sidebar.classList.contains('mobile-open')) {
+        window.toggleMobileSidebar(false);
+      }
+    });
+    window.addEventListener('resize', () => {
+      if (window.innerWidth > 1023 && sidebar.classList.contains('mobile-open')) {
+        window.toggleMobileSidebar(false);
+      }
+    });
+  }
 
   // Close mobile sidebar on backdrop click or Escape key
   if (sidebarBackdrop) {
@@ -1997,6 +2071,8 @@ document.addEventListener('DOMContentLoaded', () => {
   window.addEventListener('pageshow', () => {
     window.__scfRefreshInFlight = false;
     if (window.hidePageLoader) window.hidePageLoader();
+    if (window.toggleMobileSidebar) window.toggleMobileSidebar(false);
+    if (window.syncScrollLock) window.syncScrollLock();
     document.documentElement.classList.remove('scf-page-entering');
     document.querySelectorAll('button.btn-loading, input.btn-loading').forEach(btn => {
       btn.classList.remove('btn-loading');

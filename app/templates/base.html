@@ -2,7 +2,7 @@
 <html lang="{{ current_lang }}" data-theme="light">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>{% block title %}{{ t('app_name') }}{% endblock %} | {{ t('app_name') }}</title>
   <meta name="description" content="{{ t('app_subtitle') }}">
   <meta name="api-base-url" content="{{ api_base_url or '' }}">
@@ -28,7 +28,7 @@
   <link rel="apple-touch-icon" href="{{ url_for('static', filename='img/favicon.png', v='20261125g') }}">
 
   <!-- Master Stylesheet -->
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css', v='20261128b') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css', v='20261129a') }}">
   
   <!-- Preconnect for Icon CDN -->
   <link rel="preconnect" href="https://unpkg.com" crossorigin>
@@ -64,7 +64,7 @@
   <!-- Flash Messages Banner (Floating Toast Notifications - Never overlaps titles or sidebars) -->
   {% with messages = get_flashed_messages(with_categories=true) %}
     {% if messages %}
-      <div id="flashToastContainer" class="flash-container toast-flash-wrapper" role="region" aria-label="{{ tr('Notifications') }}" style="position: fixed; top: auto; bottom: 1.5rem; right: 1.5rem; z-index: 99998; max-width: 440px; min-width: 300px; width: auto; pointer-events: none; display: flex; flex-direction: column; gap: 0.65rem;">
+      <div id="flashToastContainer" class="flash-container toast-flash-wrapper" role="region" aria-label="{{ tr('Notifications') }}" style="position: fixed; top: auto; bottom: 1.5rem; right: 1.5rem; z-index: 99998; max-width: min(440px, calc(100vw - 1.5rem)); width: auto; pointer-events: none; display: flex; flex-direction: column; gap: 0.65rem;">
         {% for category, message in messages %}
           {% set alert_cat = 'danger' if category == 'error' else category %}
           <div class="alert alert-{{ alert_cat }}" data-flash-category="{{ alert_cat }}" style="pointer-events: auto; margin-bottom: 0; box-shadow: 0 12px 30px rgba(0, 0, 0, 0.28); border-radius: var(--radius-sm, 8px); animation: slideInToast 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards; display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.85rem 1.15rem;">
@@ -342,8 +342,8 @@
   <script src="{{ url_for('static', filename='js/vendor/i18next.min.js', v='20261127a') }}" defer></script>
   <script src="{{ url_for('static', filename='js/vendor/i18nextBrowserLanguageDetector.min.js', v='20261127a') }}" defer></script>
   <script src="{{ url_for('static', filename='js/i18n.js', v='20261128b') }}" defer></script>
-  <script src="{{ url_for('static', filename='js/main.js', v='20261127j') }}" defer></script>
-  <script src="{{ url_for('static', filename='js/notifications.js', v='20261127c') }}" defer></script>
+  <script src="{{ url_for('static', filename='js/main.js', v='20261129a') }}" defer></script>
+  <script src="{{ url_for('static', filename='js/notifications.js', v='20261129a') }}" defer></script>
   
   {% block extra_scripts %}{% endblock %}
 </body>

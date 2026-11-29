@@ -4,16 +4,16 @@
 
 {% block content %}
 <!-- Hero Section (Professional Enterprise Portal) -->
-<section style="background: var(--bg-surface); padding: 4rem 0 3.5rem; border-bottom: 1px solid var(--border-color);">
-  <div class="container" style="display: grid; grid-template-columns: 1.25fr 0.75fr; gap: 3rem; align-items: center;">
+<section class="hero-section" style="background: var(--bg-surface); padding: 4rem 0 3.5rem; border-bottom: 1px solid var(--border-color);">
+  <div class="container hero-grid">
     <div>
-      <h1 style="font-size: 2.5rem; font-weight: 800; line-height: 1.2; color: var(--text-primary); margin-bottom: 1rem; letter-spacing: -0.02em;">
+      <h1 class="hero-title" style="font-size: 2.5rem; font-weight: 800; line-height: 1.2; color: var(--text-primary); margin-bottom: 1rem; letter-spacing: -0.02em;">
         {{ tr('Smart Civic Flow (SCF)') }}
       </h1>
-      <p style="font-size: 1.1rem; color: var(--text-secondary); line-height: 1.6; margin-bottom: 2rem; max-width: 620px;">
+      <p class="hero-subtitle" style="font-size: 1.1rem; color: var(--text-secondary); line-height: 1.6; margin-bottom: 2rem; max-width: 620px;">
         {{ tr('Smart Civic Complaint Management System — A Multilingual Web Portal for Transparent Complaint Resolution. Register civic grievances, monitor municipal work orders in real time, and ensure rapid, accountable resolution.') }}
       </p>
-      <div style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
+      <div class="hero-cta-group" style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
         <a href="{{ url_for('citizen.new_complaint') if current_user else url_for('auth.register') }}" class="btn btn-primary btn-lg">
           <i data-lucide="file-plus" class="icon-sm"></i> {{ tr('Register a Complaint') }}
         </a>
@@ -24,7 +24,7 @@
     </div>
 
     <!-- Quick Reference Tracker Card -->
-    <div class="card" style="padding: 2rem; border-top: 4px solid var(--civic-blue); box-shadow: none;">
+    <div class="card hero-quick-card" style="padding: 2rem; border-top: 4px solid var(--civic-blue); box-shadow: none;">
       <h3 style="font-size: 1.15rem; font-weight: 700; margin-bottom: 0.35rem; color: var(--text-primary);">
         {{ tr('Quick Status Verification') }}
       </h3>
@@ -100,7 +100,7 @@
       </p>
     </div>
 
-    <div class="stagger-in" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 1.5rem;">
+    <div class="stagger-in workflow-grid">
       <div class="card" style="padding: 1.75rem 1.25rem; box-shadow: none;">
         <div style="width: 36px; height: 36px; border-radius: 4px; background: #eff6ff; color: #1e40af; display: flex; align-items: center; justify-content: center; font-size: 1rem; margin-bottom: 1rem; font-weight: 700;">
           1
@@ -164,7 +164,7 @@
       </a>
     </div>
 
-    <div class="stagger-in" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 1.25rem;">
+    <div class="stagger-in dept-showcase-grid">
       {% for dept in departments %}
         <div class="card" style="padding: 1.25rem; box-shadow: none;">
           <div style="font-size: 0.75rem; font-weight: 700; color: var(--civic-teal); margin-bottom: 0.35rem; font-family: monospace;">
