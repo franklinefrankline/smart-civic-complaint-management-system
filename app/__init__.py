@@ -33,12 +33,15 @@ def _run_safe_schema_migrations(app):
             notif_idx = {idx['name'] for idx in inspector.get_indexes('notifications')}
             worker_cols = {c['name'] for c in inspector.get_columns('workers')}
             user_cols = {c['name'] for c in inspector.get_columns('users')}
+            otp_cols = {c['name'] for c in inspector.get_columns('otp_verifications')} if 'otp_verifications' in table_names else {'pending_payload'}
             if (
                 'idx_comp_updated' in comp_idx
                 and 'idx_contact_read_created' in contact_idx
                 and 'idx_notif_complaint' in notif_idx
                 and 'employee_id' in worker_cols
                 and 'preferred_language' in user_cols
+                and 'is_email_verified' in user_cols
+                and 'pending_payload' in otp_cols
             ):
                 return
         except Exception:
@@ -50,6 +53,10 @@ def _run_safe_schema_migrations(app):
     with db.engine.begin() as conn:
         if 'users' in table_names:
             user_cols = {c['name'] for c in inspector.get_columns('users')}
+            if 'is_email_verified' not in user_cols:
+                conn.execute(text(
+                    'ALTER TABLE users ADD COLUMN is_email_verified BOOLEAN NOT NULL DEFAULT TRUE'
+                ))
             if 'is_password_reset_required' not in user_cols:
                 conn.execute(text(
                     'ALTER TABLE users ADD COLUMN is_password_reset_required BOOLEAN NOT NULL DEFAULT FALSE'
@@ -117,6 +124,10 @@ def _run_safe_schema_migrations(app):
             worker_cols = {c['name'] for c in inspector.get_columns('workers')}
             if 'employee_id' not in worker_cols:
                 conn.execute(text('ALTER TABLE workers ADD COLUMN employee_id VARCHAR(50) NULL'))
+        if 'otp_verifications' in table_names:
+            otp_cols = {c['name'] for c in inspector.get_columns('otp_verifications')}
+            if 'pending_payload' not in otp_cols:
+                conn.execute(text('ALTER TABLE otp_verifications ADD COLUMN pending_payload TEXT NULL'))
             worker_indexes = {idx['name'] for idx in inspector.get_indexes('workers')}
             if 'idx_workers_employee_id' not in worker_indexes and 'employee_id' not in worker_indexes:
                 try:
@@ -182,7 +193,7 @@ def create_app(config_name=None):
     app.config.from_object(cfg_cls)
 
     if not app.config.get('TESTING'):
-        from config import _build_database_config
+        from config import _build_database_config, _build_smtp_config
         is_cloud, db_uri, eng_opts, db_user, db_pw, db_host, db_port, db_name, db_cfg_err = _build_database_config()
         app.config.update(
             IS_CLOUD=is_cloud,
@@ -194,6 +205,7 @@ def create_app(config_name=None):
             DB_PORT=db_port,
             DB_NAME=db_name,
             DB_CONFIG_ERROR=db_cfg_err,
+            **_build_smtp_config(),
         )
 
     # Honor reverse-proxy headers from Render and Vercel (HTTPS proto, client IP)
@@ -269,6 +281,14 @@ def create_app(config_name=None):
                 app.logger.critical(
                     f"Production DB connection failed (halting initialization): {type(e).__name__} - {safe_reason}"
                 )
+
+    if not app.config.get('TESTING') and not app.config.get('DB_STARTUP_ERROR') and os.environ.get('SMTP_VERIFY_ON_STARTUP', 'true').strip().lower() != 'false':
+        try:
+            from app.services.email_service import run_startup_smtp_verification
+            sync_probe = os.environ.get('SMTP_SYNC_STARTUP', '').strip().lower() == 'true'
+            run_startup_smtp_verification(app, async_probe=not sync_probe)
+        except Exception as smtp_init_exc:
+            app.logger.warning(f"Startup SMTP verification skipped due to error: {type(smtp_init_exc).__name__}")
 
     @app.before_request
     def guard_database_availability():
@@ -357,8 +377,13 @@ def create_app(config_name=None):
             except Exception:
                 pass
 
-        # Prevent HTTP 304 / stale CDN or browser caching on all dynamic HTML and API routes
-        if not request.path.startswith(('/static/', '/uploads/', '/proofs/')):
+        # Prevent HTTP 304 / stale CDN or browser caching on all dynamic routes (and local dev JS/CSS/locales)
+        disable_local_static_cache = (
+            not app.config.get('IS_CLOUD')
+            and request.path.startswith('/static/')
+            and not request.path.startswith('/static/img/')
+        )
+        if not request.path.startswith(('/static/', '/uploads/', '/proofs/')) or disable_local_static_cache:
             response.headers.pop('ETag', None)
             response.headers.pop('Last-Modified', None)
             if 'text/event-stream' in (response.mimetype or ''):
@@ -539,11 +564,19 @@ def create_app(config_name=None):
             }), 503
         try:
             db.session.execute(text('SELECT 1'))
+            smtp_status = app.config.get('SMTP_STARTUP_STATUS') or {
+                'configured': bool((app.config.get('SMTP_HOST') or '').strip() and (app.config.get('SMTP_FROM_EMAIL') or '').strip()),
+                'connected': None,
+            }
             return jsonify({
                 'status': 'ok',
                 'service': 'smart-civic-complaint-system',
                 'database': 'connected',
-                'dialect': db.engine.dialect.name
+                'dialect': db.engine.dialect.name,
+                'smtp': {
+                    'configured': bool(smtp_status.get('configured')),
+                    'connected': smtp_status.get('connected'),
+                },
             }), 200
         except Exception:
             return jsonify({

@@ -196,6 +196,13 @@ def dashboard():
         })
     officer_workers_details.sort(key=lambda item: (0 if item['is_officer_added'] else 1))
 
+    recent_citizens = (
+        User.query.filter_by(role='citizen', is_email_verified=True)
+        .order_by(User.created_at.desc(), User.id.desc())
+        .limit(12)
+        .all()
+    )
+
     return render_template(
         'admin/dashboard.html',
         stats=stats,
@@ -212,6 +219,7 @@ def dashboard():
         worker_evidence_total=worker_evidence_total,
         officer_workers_details=officer_workers_details,
         officer_added_count=officer_added_count,
+        recent_citizens=recent_citizens,
     )
 
 
@@ -1061,7 +1069,9 @@ def settings():
         return redirect(url_for('admin.settings'))
     settings_list = SystemSetting.query.all()
     settings_dict = {s.setting_key: s.setting_value for s in settings_list}
-    return render_template('admin/settings.html', settings=settings_list, settings_dict=settings_dict)
+    from app.services.email_service import get_email_diagnostics_summary
+    email_diagnostics = get_email_diagnostics_summary(run_live_probe=False)
+    return render_template('admin/settings.html', settings=settings_list, settings_dict=settings_dict, email_diagnostics=email_diagnostics)
 
 @admin_bp.route('/clean-demo-data', methods=['POST'])
 def clean_demo_data():

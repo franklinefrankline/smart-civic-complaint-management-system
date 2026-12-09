@@ -313,6 +313,12 @@ def profile():
             user.password_changed_at = datetime.utcnow()
 
         db.session.commit()
+        if new_password:
+            try:
+                from app.services.email_service import send_password_changed_email
+                send_password_changed_email(user, changed_at=user.password_changed_at)
+            except Exception:
+                pass
         msg = "Profile information updated successfully."
         if _is_api_or_ajax():
             return jsonify({'success': True, 'message': msg})

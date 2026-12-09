@@ -252,6 +252,20 @@ def create_complaint(citizen_id, title, description, category_id, priority,
     )
 
     db.session.commit()
+    try:
+        from app.services.email_service import send_complaint_registered_email, notify_admins_by_email
+        send_complaint_registered_email(complaint)
+        notify_admins_by_email(
+            event_category='new_complaint',
+            alert_title=f"New Complaint Received: {complaint.complaint_ref}",
+            alert_summary=f"Citizen {complaint.citizen.full_name} submitted '{complaint.title}' in category '{cat.name}'.",
+            complaint=complaint,
+            actor_name=complaint.citizen.full_name,
+            details_note=complaint.full_address,
+            action_label='Review & Assign',
+        )
+    except Exception:
+        pass
     return complaint
 
 def transition_complaint_status(complaint, new_status, user, remarks=None, rejection_reason=None, notify_citizen=True, notify_admin_on_staff_action=True):
@@ -335,6 +349,94 @@ def transition_complaint_status(complaint, new_status, user, remarks=None, rejec
     )
 
     db.session.commit()
+    try:
+        from app.services.email_service import (
+            send_complaint_reopened_email,
+            send_complaint_resolved_email,
+            send_complaint_status_updated_email,
+            notify_admins_by_email,
+            notify_complaint_officers_by_email,
+        )
+        if new_status == 'Reopened':
+            if notify_citizen:
+                send_complaint_reopened_email(
+                    complaint,
+                    reopen_reason=complaint.reopen_reason or remarks,
+                    updated_at=complaint.updated_at,
+                )
+            notify_complaint_officers_by_email(
+                complaint,
+                event_category='reopened',
+                alert_title=f"Complaint Reopened for Reinspection: {complaint.complaint_ref}",
+                alert_summary=f"{user.full_name} reopened complaint {complaint.complaint_ref} ('{complaint.title}').",
+                actor_name=user.full_name,
+                details_note=complaint.reopen_reason or remarks or '',
+                action_label='Inspect Reopened Ticket',
+            )
+            if notify_admin_on_staff_action:
+                notify_admins_by_email(
+                    event_category='reopened',
+                    alert_title=f"Complaint Reopened: {complaint.complaint_ref}",
+                    alert_summary=f"{user.full_name} reopened {complaint.complaint_ref} ('{complaint.title}').",
+                    complaint=complaint,
+                    actor_name=user.full_name,
+                    details_note=complaint.reopen_reason or remarks or '',
+                )
+        elif new_status == 'Resolved':
+            if notify_citizen:
+                send_complaint_resolved_email(
+                    complaint,
+                    officer_remarks=remarks,
+                    completed_at=complaint.resolved_at,
+                )
+            if notify_admin_on_staff_action and role in ('officer', 'worker'):
+                notify_admins_by_email(
+                    event_category='officer_verified',
+                    alert_title=f"Complaint Resolved: {complaint.complaint_ref}",
+                    alert_summary=f"{user.full_name} marked {complaint.complaint_ref} as Resolved.",
+                    complaint=complaint,
+                    actor_name=user.full_name,
+                    details_note=remarks or '',
+                )
+        elif new_status == 'Escalated':
+            if notify_citizen:
+                send_complaint_status_updated_email(
+                    complaint, old_status, new_status,
+                    remarks=remarks, updated_at=complaint.updated_at,
+                )
+            notify_admins_by_email(
+                event_category='escalation',
+                alert_title=f"Complaint Escalated: {complaint.complaint_ref}",
+                alert_summary=f"{user.full_name} escalated complaint {complaint.complaint_ref} ('{complaint.title}').",
+                complaint=complaint,
+                actor_name=user.full_name,
+                details_note=remarks or '',
+            )
+            notify_complaint_officers_by_email(
+                complaint,
+                event_category='escalation',
+                alert_title=f"Urgent Escalation: {complaint.complaint_ref}",
+                alert_summary=f"Complaint {complaint.complaint_ref} has been escalated and requires urgent resolution.",
+                actor_name=user.full_name,
+                details_note=remarks or '',
+            )
+        else:
+            if notify_citizen:
+                send_complaint_status_updated_email(
+                    complaint, old_status, new_status,
+                    remarks=remarks, updated_at=complaint.updated_at,
+                )
+            if notify_admin_on_staff_action and role in ('officer', 'worker', 'citizen'):
+                notify_admins_by_email(
+                    event_category='status_changed',
+                    alert_title=f"Status {status_display}: {complaint.complaint_ref}",
+                    alert_summary=f"{user.full_name} ({role.title()}) updated {complaint.complaint_ref} from '{old_status}' to '{status_display}'.",
+                    complaint=complaint,
+                    actor_name=user.full_name,
+                    details_note=remarks or '',
+                )
+    except Exception:
+        pass
     return complaint
 
 def assign_department_officer(complaint, department_id, officer_id, assigned_by_admin, admin_remarks=None):
@@ -411,6 +513,25 @@ def assign_department_officer(complaint, department_id, officer_id, assigned_by_
         commit=False,
     )
     db.session.commit()
+    try:
+        from app.services.email_service import send_complaint_assigned_email, send_admin_notification_email
+        send_complaint_assigned_email(
+            complaint,
+            assignee_label=f"{dept.name} (Officer: {officer.full_name})",
+            assigned_at=complaint.officer_assigned_at,
+        )
+        send_admin_notification_email(
+            officer,
+            event_category='officer_assigned',
+            alert_title=f"Complaint Assigned to You: {complaint.complaint_ref}",
+            alert_summary=f"Administrator {assigned_by_admin.full_name} assigned {complaint.complaint_ref} ('{complaint.title}') to your department ({dept.name}).",
+            complaint=complaint,
+            actor_name=assigned_by_admin.full_name,
+            details_note=admin_remarks or '',
+            action_label='Review & Dispatch Technician',
+        )
+    except Exception:
+        pass
     return assignment
 
 def assign_complaint_to_worker(complaint, worker_user_id, assigned_by_user, instructions=None):
@@ -500,6 +621,38 @@ def assign_complaint_to_worker(complaint, worker_user_id, assigned_by_user, inst
     )
 
     db.session.commit()
+    try:
+        from app.services.email_service import (
+            send_complaint_assigned_email,
+            send_admin_notification_email,
+            notify_admins_by_email,
+        )
+        send_complaint_assigned_email(
+            complaint,
+            assignee_label=f"Field Technician: {worker.user.full_name} ({dept_name})",
+            assigned_at=complaint.worker_assigned_at,
+        )
+        send_admin_notification_email(
+            worker.user,
+            event_category='worker_assigned',
+            alert_title=f"New Field Task Assigned: {complaint.complaint_ref}",
+            alert_summary=f"You have been assigned complaint {complaint.complaint_ref} ('{complaint.title}') at {complaint.full_address}.",
+            complaint=complaint,
+            actor_name=assigned_by_user.full_name,
+            details_note=instructions or 'Standard inspection & repair',
+            action_label='Open Field Task',
+        )
+        if assigned_by_user.role != 'admin':
+            notify_admins_by_email(
+                event_category='worker_assigned',
+                alert_title=f"Field Worker Assigned: {complaint.complaint_ref}",
+                alert_summary=f"Officer {assigned_by_user.full_name} assigned {complaint.complaint_ref} to technician {worker.user.full_name}.",
+                complaint=complaint,
+                actor_name=assigned_by_user.full_name,
+                details_note=instructions or '',
+            )
+    except Exception:
+        pass
     return assignment
 
 def officer_verify_work(complaint, officer_user, action, remarks, rework_reason=None):
@@ -563,6 +716,37 @@ def officer_verify_work(complaint, officer_user, action, remarks, rework_reason=
             commit=False,
         )
         db.session.commit()
+        try:
+            from app.services.email_service import (
+                send_complaint_resolved_email,
+                send_admin_notification_email,
+                notify_admins_by_email,
+            )
+            send_complaint_resolved_email(
+                complaint,
+                officer_remarks=complaint.verification_remarks,
+                completed_at=complaint.resolved_at,
+            )
+            notify_admins_by_email(
+                event_category='officer_verified',
+                alert_title=f"Complaint Verified & Resolved: {complaint.complaint_ref}",
+                alert_summary=f"Officer {officer_user.full_name} verified and resolved {complaint.complaint_ref} ('{complaint.title}').",
+                complaint=complaint,
+                actor_name=officer_user.full_name,
+                details_note=complaint.verification_remarks or '',
+            )
+            if complaint.assigned_worker:
+                send_admin_notification_email(
+                    complaint.assigned_worker,
+                    event_category='officer_verified',
+                    alert_title=f"Work Verified & Approved: {complaint.complaint_ref}",
+                    alert_summary=f"Supervisor {officer_user.full_name} approved your completed work on {complaint.complaint_ref}.",
+                    complaint=complaint,
+                    actor_name=officer_user.full_name,
+                    details_note=complaint.verification_remarks or '',
+                )
+        except Exception:
+            pass
 
     elif action == 'rework':
         if not rework_reason or not rework_reason.strip():
@@ -624,6 +808,40 @@ def officer_verify_work(complaint, officer_user, action, remarks, rework_reason=
             commit=False,
         )
         db.session.commit()
+        try:
+            from app.services.email_service import (
+                send_complaint_status_updated_email,
+                send_admin_notification_email,
+                notify_admins_by_email,
+            )
+            send_complaint_status_updated_email(
+                complaint,
+                old_status,
+                'Rework Required',
+                remarks=f"Returned for correction: {rework_reason.strip()}",
+                updated_at=complaint.updated_at,
+            )
+            if complaint.assigned_worker:
+                send_admin_notification_email(
+                    complaint.assigned_worker,
+                    event_category='rework_required',
+                    alert_title=f"Rework Required: {complaint.complaint_ref}",
+                    alert_summary=f"Officer {officer_user.full_name} returned '{complaint.title}' for rework.",
+                    complaint=complaint,
+                    actor_name=officer_user.full_name,
+                    details_note=rework_reason.strip(),
+                    action_label='Open Task Details',
+                )
+            notify_admins_by_email(
+                event_category='rework_required',
+                alert_title=f"Rework Requested: {complaint.complaint_ref}",
+                alert_summary=f"Officer {officer_user.full_name} returned {complaint.complaint_ref} for rework.",
+                complaint=complaint,
+                actor_name=officer_user.full_name,
+                details_note=rework_reason.strip(),
+            )
+        except Exception:
+            pass
     else:
         raise ValueError(f"Unknown verification action: {action}")
         

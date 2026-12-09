@@ -20,6 +20,7 @@ class User(db.Model):
     ward_number = db.Column(db.String(50), nullable=True)
     department_id = db.Column(db.Integer, db.ForeignKey('departments.id', ondelete='SET NULL'), nullable=True)
     is_active = db.Column(db.Boolean, default=True)
+    is_email_verified = db.Column(db.Boolean, default=True, nullable=False, server_default='1')
     is_password_reset_required = db.Column(db.Boolean, default=False, nullable=False)
     preferred_language = db.Column(db.String(10), nullable=False, default='en', server_default='en')
     password_changed_at = db.Column(db.DateTime, nullable=True)

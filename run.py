@@ -104,5 +104,10 @@ if __name__ == '__main__':
         # Development / Production server
         port = int(os.environ.get('PORT', 5000))
         host = '0.0.0.0' if os.environ.get('PORT') else '127.0.0.1'
+        smtp_status = app.config.get('SMTP_STARTUP_STATUS')
+        if smtp_status:
+            print(f"SMTP Status: configured={smtp_status.get('configured')} connected={smtp_status.get('connected')} ({smtp_status.get('message')})")
         print(f"Starting Smart Civic Complaint System on http://{host}:{port}")
-        app.run(host=host, port=port, debug=False if os.environ.get('RENDER') else True)
+        is_debug = False if os.environ.get('RENDER') else True
+        extra_files = [os.path.join(os.path.dirname(os.path.abspath(__file__)), '.env')] if is_debug else None
+        app.run(host=host, port=port, debug=is_debug, extra_files=extra_files)

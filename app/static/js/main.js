@@ -402,13 +402,15 @@
           if (window.hidePageLoader) window.hidePageLoader();
 
           if (cfg.isRegistration) {
-            const redirectUrl = data.redirect || '/auth/login';
+            const redirectUrl = data.redirect_url || data.redirect || '/auth/login';
+            const isOtpRedirect = redirectUrl.indexOf('/verify-otp') !== -1;
+            const hasWarning = Boolean(data.email_warning);
             if (window.showPersistentAlertPopup) {
               window.showPersistentAlertPopup({
-                title: 'Account Created Successfully',
+                title: hasWarning ? 'Email Verification Pending' : (isOtpRedirect ? 'Verification OTP Sent' : 'Account Created Successfully'),
                 message: data.message || 'Your account has been created. Please sign in to continue.',
-                variant: 'success',
-                closeText: 'Continue to Sign In',
+                variant: hasWarning ? 'warning' : 'success',
+                closeText: isOtpRedirect ? 'Verify Email Now' : 'Continue to Sign In',
                 onClose: () => { window.location.href = redirectUrl; }
               });
             } else {

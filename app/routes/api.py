@@ -19,7 +19,7 @@ from app.services.complaint_service import (
 from app.services.notification_service import mark_as_read, mark_all_as_read
 from app.services.sla_service import check_and_escalate_overdue_complaints
 from app.services.location_service import reverse_geocode_coordinates
-from app.utils.decorators import login_required
+from app.utils.decorators import login_required, role_required
 
 api_bp = Blueprint('api', __name__)
 
@@ -35,11 +35,19 @@ def api_health():
         }), 503
     try:
         db.session.execute(text('SELECT 1'))
+        smtp_status = current_app.config.get('SMTP_STARTUP_STATUS') or {
+            'configured': bool((current_app.config.get('SMTP_HOST') or '').strip() and (current_app.config.get('SMTP_FROM_EMAIL') or '').strip()),
+            'connected': None,
+        }
         return jsonify({
             'status': 'ok',
             'service': 'smart-civic-complaint-system',
             'database': 'connected',
-            'dialect': db.engine.dialect.name
+            'dialect': db.engine.dialect.name,
+            'smtp': {
+                'configured': bool(smtp_status.get('configured')),
+                'connected': smtp_status.get('connected'),
+            },
         }), 200
     except Exception:
         return jsonify({
@@ -391,4 +399,62 @@ def api_language():
     if current not in SUPPORTED_LANGUAGES:
         current = 'en'
     return jsonify({'success': True, 'lang': current})
+
+
+@api_bp.route('/email-logs', methods=['GET'])
+@role_required('admin')
+def api_email_logs():
+    """Admin-only sanitized email delivery status audit (never exposes OTPs, tokens, or SMTP secrets)."""
+    from app.models.email_log import EmailDeliveryLog
+    rows = EmailDeliveryLog.query.order_by(EmailDeliveryLog.id.desc()).limit(50).all()
+    return jsonify({
+        'success': True,
+        'logs': [
+            {
+                'id': r.id,
+                'recipient_email': r.recipient_email,
+                'event_type': r.event_type,
+                'subject': r.subject,
+                'status': r.status,
+                'attempts': r.attempts,
+                'error_message': r.error_message,
+                'complaint_id': r.complaint_id,
+                'created_at': r.created_at.strftime('%Y-%m-%d %H:%M:%S') if r.created_at else None,
+                'sent_at': r.sent_at.strftime('%Y-%m-%d %H:%M:%S') if r.sent_at else None,
+            }
+            for r in rows
+        ],
+    })
+
+
+@api_bp.route('/smtp-verify', methods=['GET', 'POST'])
+@role_required('admin')
+def api_smtp_verify():
+    """Verify backend SMTP server handshake and return sanitized diagnostics without revealing secrets."""
+    from app.services.email_service import get_email_diagnostics_summary
+    diag = get_email_diagnostics_summary(run_live_probe=True)
+    ok = bool(diag.get('connected') and diag.get('authenticated'))
+    return jsonify({
+        'success': ok,
+        'message': diag.get('probe_message', ''),
+        'diagnostics': diag,
+    }), (200 if ok else 503)
+
+
+@api_bp.route('/smtp-test-email', methods=['POST'])
+@role_required('admin')
+def api_smtp_test_email():
+    """Send a real diagnostic email via configured SMTP and return live updated diagnostics."""
+    from app.services.email_service import send_admin_test_email, get_email_diagnostics_summary
+    payload = request.get_json(silent=True) or request.form.to_dict() or {}
+    recipient = (payload.get('recipient_email') or g.user.email or '').strip()
+    ok, msg = send_admin_test_email(recipient, triggered_by_user=g.user)
+    diag = get_email_diagnostics_summary(run_live_probe=False)
+    diag['connected'] = diag['connected'] if diag['connected'] is not None else ok
+    diag['authenticated'] = True if ok else diag['authenticated']
+    return jsonify({
+        'success': bool(ok),
+        'message': msg,
+        'diagnostics': diag,
+    }), (200 if ok else 502)
 

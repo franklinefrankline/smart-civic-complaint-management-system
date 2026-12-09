@@ -530,6 +530,12 @@ def workers():
                         commit=False,
                     )
                     db.session.commit()
+                    if new_password:
+                        try:
+                            from app.services.email_service import send_password_changed_email
+                            send_password_changed_email(worker.user, changed_at=worker.user.password_changed_at)
+                        except Exception:
+                            pass
                 except IntegrityError as exc:
                     err_msg, err_field = resolve_duplicate_integrity_error(
                         exc, clean_email, clean_mobile, exclude_user_id=worker.user_id
@@ -1049,6 +1055,22 @@ def escalations():
                     commit=False,
                 )
                 db.session.commit()
+                try:
+                    from app.services.email_service import send_complaint_status_updated_email, notify_admins_by_email
+                    send_complaint_status_updated_email(
+                        complaint, old_status, complaint.status,
+                        remarks=f"Escalated: {remarks}", updated_at=complaint.updated_at,
+                    )
+                    notify_admins_by_email(
+                        event_category='escalation',
+                        alert_title=f"Department Escalation: {complaint.complaint_ref}",
+                        alert_summary=f"Officer {g.user.full_name} escalated {complaint.complaint_ref} ('{complaint.title}').",
+                        complaint=complaint,
+                        actor_name=g.user.full_name,
+                        details_note=remarks,
+                    )
+                except Exception:
+                    pass
                 msg = f"Complaint {complaint.complaint_ref} escalated and history recorded."
                 if is_ajax:
                     return jsonify({'success': True, 'message': msg, 'status': complaint.status, 'reload_sections': True})
@@ -1131,6 +1153,12 @@ def profile():
             user.is_password_reset_required = False
             user.password_changed_at = datetime.utcnow()
         db.session.commit()
+        if new_password:
+            try:
+                from app.services.email_service import send_password_changed_email
+                send_password_changed_email(user, changed_at=user.password_changed_at)
+            except Exception:
+                pass
         msg = "Officer profile updated successfully."
         if _is_api_or_ajax():
             return jsonify({'success': True, 'message': msg})

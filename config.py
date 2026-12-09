@@ -18,7 +18,7 @@ def _load_secret_env_files():
 
 
 # Load local .env once in local dev only; never let local .env pollute cloud runtime
-if not os.environ.get('RENDER'):
+if not (os.environ.get('RENDER') or os.environ.get('VERCEL') or os.environ.get('VERCEL_ENV')):
     load_dotenv(os.path.join(BASE_DIR, '.env'), override=False)
 _load_secret_env_files()
 
@@ -204,6 +204,59 @@ def _build_database_config():
     return is_cloud, uri, engine_options, db_user, db_password, db_host or '127.0.0.1', db_port, db_name, db_config_error
 
 
+def _build_smtp_config():
+    """
+    Resolve SMTP settings from active environment variables (local .env in dev,
+    Vercel/Render Environment Variables & /etc/secrets in cloud production).
+    """
+    _load_secret_env_files()
+    norm_env = {k.strip().upper(): v for k, v in os.environ.items()}
+    is_cloud = bool(os.environ.get('RENDER') or os.environ.get('VERCEL') or os.environ.get('VERCEL_ENV'))
+    if not is_cloud:
+        from dotenv import dotenv_values
+        dotenv_path = os.path.join(BASE_DIR, '.env')
+        if os.path.isfile(dotenv_path):
+            for dk, dv in dotenv_values(dotenv_path).items():
+                if dk and dv is not None and str(dv).strip() != '':
+                    norm_env[dk.strip().upper()] = str(dv)
+    host = _env_first(norm_env, 'SMTP_HOST').strip()
+    raw_port = _env_first(norm_env, 'SMTP_PORT').strip()
+    try:
+        port = int(raw_port) if raw_port else 587
+    except ValueError:
+        port = 587
+    user = _env_first(norm_env, 'SMTP_USER').strip()
+    password = norm_env.get('SMTP_PASSWORD') or ''
+    if 'gmail.com' in host.lower() and password:
+        password = ''.join(password.split())
+    from_email = (_env_first(norm_env, 'SMTP_FROM_EMAIL') or user or 'scf.support12@gmail.com').strip()
+    from_name = (_env_first(norm_env, 'SMTP_FROM_NAME') or 'SCF').strip()
+    secure = (_env_first(norm_env, 'SMTP_SECURE') or ('ssl' if port == 465 else 'tls')).strip().lower()
+    raw_timeout = _env_first(norm_env, 'SMTP_TIMEOUT').strip()
+    try:
+        timeout = int(raw_timeout) if raw_timeout else 8
+    except ValueError:
+        timeout = 8
+    app_base_url = (
+        _env_first(norm_env, 'APP_BASE_URL', 'PUBLIC_BASE_URL')
+        or 'https://sccmt.vercel.app'
+    ).strip().rstrip('/')
+    return {
+        'SMTP_HOST': host,
+        'SMTP_PORT': port,
+        'SMTP_USER': user,
+        'SMTP_PASSWORD': password,
+        'SMTP_FROM_EMAIL': from_email,
+        'SMTP_FROM_NAME': from_name,
+        'SMTP_SECURE': secure,
+        'SMTP_TIMEOUT': timeout,
+        'APP_BASE_URL': app_base_url,
+        'OTP_EXPIRY_SECONDS': int(_env_first(norm_env, 'OTP_EXPIRY_SECONDS') or 600),
+        'OTP_RESEND_COOLDOWN_SECONDS': int(_env_first(norm_env, 'OTP_RESEND_COOLDOWN_SECONDS') or 60),
+        'PASSWORD_RESET_EXPIRY_SECONDS': int(_env_first(norm_env, 'PASSWORD_RESET_EXPIRY_SECONDS') or 1800),
+    }
+
+
 _IS_CLOUD, _DB_URI, _ENGINE_OPTS, _DB_USER, _DB_PASSWORD, _DB_HOST, _DB_PORT, _DB_NAME, _DB_CONFIG_ERROR = _build_database_config()
 
 
@@ -276,9 +329,28 @@ class Config:
     LANGUAGES = ['en', 'ta', 'hi']
     DEFAULT_LANGUAGE = 'en'
 
+    # SMTP Email Configuration (Backend-only via environment variables)
+    SMTP_HOST = os.environ.get('SMTP_HOST', '').strip()
+    SMTP_PORT = int(os.environ.get('SMTP_PORT') or 587)
+    SMTP_USER = os.environ.get('SMTP_USER', '').strip()
+    SMTP_PASSWORD = os.environ.get('SMTP_PASSWORD', '')
+    SMTP_FROM_EMAIL = (os.environ.get('SMTP_FROM_EMAIL') or os.environ.get('SMTP_USER', '') or 'scf.support12@gmail.com').strip()
+    SMTP_FROM_NAME = (os.environ.get('SMTP_FROM_NAME') or 'SCF').strip()
+    SMTP_SECURE = os.environ.get('SMTP_SECURE', 'tls').strip().lower()
+    SMTP_TIMEOUT = int(os.environ.get('SMTP_TIMEOUT') or 8)
+    APP_BASE_URL = (
+        os.environ.get('APP_BASE_URL')
+        or os.environ.get('PUBLIC_BASE_URL')
+        or 'https://sccmt.vercel.app'
+    ).strip().rstrip('/')
+    OTP_EXPIRY_SECONDS = int(os.environ.get('OTP_EXPIRY_SECONDS') or 600)
+    OTP_RESEND_COOLDOWN_SECONDS = int(os.environ.get('OTP_RESEND_COOLDOWN_SECONDS') or 60)
+    PASSWORD_RESET_EXPIRY_SECONDS = int(os.environ.get('PASSWORD_RESET_EXPIRY_SECONDS') or 1800)
+
 
 class DevelopmentConfig(Config):
     DEBUG = True
+    SEND_FILE_MAX_AGE_DEFAULT = 0
 
 
 class ProductionConfig(Config):
@@ -291,6 +363,11 @@ class TestingConfig(Config):
     TESTING = True
     DB_CONFIG_ERROR = None
     SESSION_COOKIE_SECURE = False
+    SMTP_HOST = ''
+    SMTP_USER = ''
+    SMTP_PASSWORD = ''
+    SMTP_FROM_EMAIL = 'scf.support12@gmail.com'
+    SMTP_FROM_NAME = 'SCF'
     SQLALCHEMY_DATABASE_URI = f"sqlite:///{os.path.join(BASE_DIR, 'test_civic.db')}"
     SQLALCHEMY_ENGINE_OPTIONS = {
         'connect_args': {'check_same_thread': False}

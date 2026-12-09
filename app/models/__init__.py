@@ -8,6 +8,7 @@ from app.models.notification import Notification
 from app.models.feedback import Feedback
 from app.models.contact import ContactMessage
 from app.models.audit import AuditLog, SystemSetting
+from app.models.email_log import OtpVerification, PasswordResetToken, EmailDeliveryLog
 
 __all__ = [
     'User',
@@ -22,5 +23,8 @@ __all__ = [
     'Feedback',
     'ContactMessage',
     'AuditLog',
-    'SystemSetting'
+    'SystemSetting',
+    'OtpVerification',
+    'PasswordResetToken',
+    'EmailDeliveryLog',
 ]

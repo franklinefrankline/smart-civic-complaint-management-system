@@ -480,6 +480,55 @@
       {% endif %}
     </div>
 
+    <!-- Verified Registered Citizens -->
+    <div id="recentCitizensCard" class="card" style="box-shadow: none; margin-top: 1.25rem; border-top: 3px solid #16a34a;">
+      <div class="card-header" style="margin-bottom: 0.85rem; padding-bottom: 0.6rem;">
+        <div>
+          <h3 style="font-size: 1rem; font-weight: 700; display: flex; align-items: center; gap: 0.5rem;">
+            <i data-lucide="user-check" class="icon-sm" style="color: #16a34a;"></i>
+            {{ tr('Verified Registered Citizens') }} ({{ stats.citizens }})
+          </h3>
+          <span style="font-size: 0.78rem; color: var(--text-muted);">
+            {{ tr('Citizen accounts created and verified via OTP email.') }}
+          </span>
+        </div>
+        <a href="{{ url_for('admin.citizens') }}" class="btn btn-secondary btn-sm">{{ tr('Manage Citizens') }}</a>
+      </div>
+
+      {% if recent_citizens is defined and recent_citizens %}
+        <div class="table-responsive">
+          <table class="table">
+            <thead>
+              <tr>
+                <th>{{ tr('Full Name') }}</th>
+                <th>{{ tr('Email') }}</th>
+                <th>{{ tr('Mobile') }}</th>
+                <th>{{ tr('Ward / City') }}</th>
+                <th>{{ tr('Verification') }}</th>
+                <th>{{ tr('Joined') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for cz in recent_citizens %}
+                <tr>
+                  <td style="font-weight: 600;">{{ cz.full_name }}</td>
+                  <td style="font-size: 0.84rem; color: var(--civic-blue);">{{ cz.email }}</td>
+                  <td style="font-size: 0.84rem;">{{ cz.mobile_number }}</td>
+                  <td style="font-size: 0.82rem; color: var(--text-secondary);">{{ cz.ward_number or 'Ward 1' }}, {{ cz.city or 'City Centre' }}</td>
+                  <td><span class="badge badge-resolved">{{ tr('OTP Verified') }}</span></td>
+                  <td style="font-size: 0.78rem; color: var(--text-muted); white-space: nowrap;">{{ cz.created_at | local_time('%d %b %Y, %I:%M %p') }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <div style="text-align: center; color: var(--text-muted); padding: 1.5rem; font-size: 0.85rem;">
+          {{ tr('No verified citizen accounts registered yet.') }}
+        </div>
+      {% endif %}
+    </div>
+
     <!-- Public Contact & Helpdesk Inquiries -->
     <div id="contactInquiriesCard" class="card" style="box-shadow: none; margin-top: 1.25rem; border-top: 3px solid var(--civic-blue);">
       <div class="card-header" style="margin-bottom: 0.85rem; padding-bottom: 0.6rem;">

@@ -28,7 +28,7 @@
   <link rel="apple-touch-icon" href="{{ url_for('static', filename='img/favicon.png', v='20261125g') }}">
 
   <!-- Master Stylesheet -->
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css', v='20261129a') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css', v='20261209a') }}">
   
   <!-- Preconnect for Icon CDN -->
   <link rel="preconnect" href="https://unpkg.com" crossorigin>
@@ -52,7 +52,9 @@
     'public.terms',
     'auth.login',
     'auth.register',
+    'auth.verify_otp',
     'auth.forgot_password',
+    'auth.reset_password',
     'auth.force_reset_password'
   ] %}
   {% block navbar %}
@@ -342,7 +344,7 @@
   <script src="{{ url_for('static', filename='js/vendor/i18next.min.js', v='20261127a') }}" defer></script>
   <script src="{{ url_for('static', filename='js/vendor/i18nextBrowserLanguageDetector.min.js', v='20261127a') }}" defer></script>
   <script src="{{ url_for('static', filename='js/i18n.js', v='20261128b') }}" defer></script>
-  <script src="{{ url_for('static', filename='js/main.js', v='20261129a') }}" defer></script>
+  <script src="{{ url_for('static', filename='js/main.js', v='20261209b') }}" defer></script>
   <script src="{{ url_for('static', filename='js/notifications.js', v='20261129a') }}" defer></script>
   
   {% block extra_scripts %}{% endblock %}

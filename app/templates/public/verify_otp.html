@@ -1,0 +1,344 @@
+{% extends "base.html" %}
+
+{% block title %}{{ tr('Verify Your Email') }} | {{ t('app_name') }}{% endblock %}
+
+{% block content %}
+<div class="auth-page-wrapper">
+  <div class="auth-ambient-glow glow-1"></div>
+  <div class="auth-ambient-glow glow-2"></div>
+
+  <div class="auth-glass-container" style="max-width: 520px; margin: 2rem auto;">
+    <div class="auth-glass-card otp-verify-card" id="otpVerifyCard" style="padding: 2.25rem 1.85rem; position: relative; border-radius: var(--radius-lg, 16px); background: var(--bg-surface); border: 1px solid var(--border-color); box-shadow: var(--shadow-lg);">
+
+      <!-- Header Badge & Icon -->
+      <div style="text-align: center; margin-bottom: 1.5rem;">
+        <div class="otp-shield-badge" id="otpStatusBadge">
+          <i data-lucide="mail-check" class="icon-md" id="otpShieldIcon"></i>
+        </div>
+        <h1 style="font-size: 1.55rem; font-weight: 800; color: var(--text-primary); margin-bottom: 0.45rem; letter-spacing: -0.02em;">
+          {{ tr('Verify Your Email') }}
+        </h1>
+        <p style="font-size: 0.9rem; color: var(--text-muted); line-height: 1.5; margin: 0 auto; max-width: 420px;">
+          {% if email %}
+            {{ tr('Enter the 6-digit verification code sent to') }} <strong style="color: var(--civic-blue);">{{ email }}</strong>
+          {% else %}
+            {{ tr('Enter your registered email address and 6-digit verification OTP.') }}
+          {% endif %}
+        </p>
+      </div>
+
+      <!-- Inline Feedback Banner -->
+      <div id="otpFeedbackBanner" class="alert" style="display: none; margin-bottom: 1.1rem; font-size: 0.86rem;" role="status" aria-live="polite">
+        <span id="otpFeedbackText"></span>
+      </div>
+
+      <form method="POST" action="{{ url_for('auth.verify_otp') }}" id="otpVerifyForm" data-custom-ajax="1" novalidate>
+        {% if not email %}
+        <div class="form-group" style="margin-bottom: 1.15rem;">
+          <label class="form-label" for="otpEmailInput">{{ tr('Registered Email Address') }}</label>
+          <input type="email" name="email" id="otpEmailInput" class="form-control" required placeholder="name@domain.com" autocomplete="email">
+        </div>
+        {% else %}
+        <input type="hidden" name="email" id="otpEmailInput" value="{{ email }}">
+        {% endif %}
+        <input type="hidden" name="otp" id="otpCombinedInput" value="">
+
+        <!-- Enter OTP Section Header (No Copy button on Enter-OTP input section) -->
+        <div class="otp-toolbar" style="justify-content: center;">
+          <span class="otp-toolbar-label">{{ tr('Enter 6-Digit Verification OTP') }}</span>
+        </div>
+
+        <!-- 6 Individual Animated OTP Digit Boxes -->
+        <div class="otp-digit-grid" id="otpDigitGrid" role="group" aria-label="{{ tr('6-digit OTP input') }}">
+          {% for i in range(6) %}
+          <input
+            type="text"
+            name="otp_{{ i }}"
+            id="otpDigit{{ i }}"
+            class="otp-digit-box"
+            data-otp-digit="{{ i }}"
+            inputmode="numeric"
+            pattern="[0-9]"
+            maxlength="1"
+            autocomplete="{{ 'one-time-code' if i == 0 else 'off' }}"
+            aria-label="{{ tr('OTP Digit') }} {{ i + 1 }}"
+            required
+          >
+          {% endfor %}
+        </div>
+
+        <!-- Live Expiry Timer & Resend Cooldown Strip -->
+        <div class="otp-meta-strip">
+          <div class="otp-timer-pill" id="otpExpiryPill">
+            <i data-lucide="clock" class="icon-xs"></i>
+            <span>{{ tr('Expires in') }}: <strong id="otpExpiryDisplay">10:00</strong></span>
+          </div>
+          <button type="button" id="resendOtpBtn" class="otp-resend-btn" data-cooldown="{{ cooldown_remaining or 0 }}">
+            <i data-lucide="refresh-cw" class="icon-xs"></i>
+            <span id="resendOtpText">{{ tr('Resend OTP') }}</span>
+          </button>
+        </div>
+
+        <button type="submit" id="verifyOtpBtn" class="btn btn-primary w-full" style="min-height: 46px; font-weight: 700; font-size: 0.96rem; margin-top: 1.25rem;">
+          <span class="otp-btn-spinner" id="verifyOtpSpinner" aria-hidden="true"></span>
+          <span id="verifyOtpBtnText">{{ tr('Verify OTP & Create Account') }}</span>
+        </button>
+      </form>
+
+      <div style="margin-top: 1.35rem; padding-top: 1rem; border-top: 1px solid var(--border-color); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; font-size: 0.84rem;">
+        <a href="{{ url_for('auth.login') }}" style="font-weight: 600;">&larr; {{ tr('Back to Sign In') }}</a>
+        <span style="color: var(--text-muted);">{{ tr('Check spam folder if not received') }}</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  const digits = Array.from(document.querySelectorAll('.otp-digit-box'));
+  const combinedInput = document.getElementById('otpCombinedInput');
+  const emailInput = document.getElementById('otpEmailInput');
+  const grid = document.getElementById('otpDigitGrid');
+  const form = document.getElementById('otpVerifyForm');
+  const submitBtn = document.getElementById('verifyOtpBtn');
+  const submitText = document.getElementById('verifyOtpBtnText');
+  const shieldBadge = document.getElementById('otpStatusBadge');
+  const feedbackBanner = document.getElementById('otpFeedbackBanner');
+  const feedbackText = document.getElementById('otpFeedbackText');
+  const resendBtn = document.getElementById('resendOtpBtn');
+  const resendText = document.getElementById('resendOtpText');
+  const expiryDisplay = document.getElementById('otpExpiryDisplay');
+  const expiryPill = document.getElementById('otpExpiryPill');
+
+  let expirySeconds = Number({{ expiry_remaining | default(600) | tojson }});
+  let cooldownSeconds = Number(resendBtn ? (resendBtn.getAttribute('data-cooldown') || 0) : 0);
+
+  function showFeedback(msg, variant) {
+    if (!feedbackBanner || !feedbackText) return;
+    feedbackBanner.className = 'alert alert-' + (variant || 'info');
+    feedbackText.textContent = msg;
+    feedbackBanner.style.display = 'flex';
+  }
+
+  function getOtpValue() {
+    const val = digits.map((d) => (d.value || '').replace(/\D/g, '')).join('');
+    if (combinedInput) combinedInput.value = val;
+    return val;
+  }
+
+  function syncBoxFilledStates() {
+    digits.forEach((d) => {
+      if (d.value) d.classList.add('is-filled');
+      else d.classList.remove('is-filled');
+    });
+    getOtpValue();
+  }
+
+  function triggerErrorShake(msg) {
+    if (grid) {
+      grid.classList.remove('otp-shake');
+      void grid.offsetWidth;
+      grid.classList.add('otp-shake');
+    }
+    digits.forEach((d) => d.classList.add('is-invalid'));
+    if (msg) showFeedback(msg, 'danger');
+  }
+
+  function triggerSuccessState(msg) {
+    digits.forEach((d) => {
+      d.classList.remove('is-invalid');
+      d.classList.add('is-valid');
+    });
+    if (shieldBadge) {
+      shieldBadge.classList.add('is-verified');
+      shieldBadge.innerHTML = '<svg class="icon-md" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>';
+    }
+    if (msg) showFeedback(msg, 'success');
+  }
+
+  digits.forEach((box, idx) => {
+    box.addEventListener('input', (e) => {
+      digits.forEach((d) => d.classList.remove('is-invalid'));
+      const clean = (box.value || '').replace(/\D/g, '');
+      if (clean.length > 1) {
+        clean.slice(0, digits.length - idx).split('').forEach((ch, offset) => {
+          if (digits[idx + offset]) digits[idx + offset].value = ch;
+        });
+        const nextFocus = digits[Math.min(digits.length - 1, idx + clean.length)];
+        if (nextFocus) nextFocus.focus();
+      } else {
+        box.value = clean;
+        if (clean && digits[idx + 1]) {
+          digits[idx + 1].focus();
+        }
+      }
+      syncBoxFilledStates();
+    });
+
+    box.addEventListener('keydown', (e) => {
+      if (e.key === 'Backspace') {
+        if (!box.value && idx > 0) {
+          digits[idx - 1].value = '';
+          digits[idx - 1].focus();
+          syncBoxFilledStates();
+          e.preventDefault();
+        }
+      } else if (e.key === 'ArrowLeft' && idx > 0) {
+        digits[idx - 1].focus();
+        e.preventDefault();
+      } else if (e.key === 'ArrowRight' && idx < digits.length - 1) {
+        digits[idx + 1].focus();
+        e.preventDefault();
+      }
+    });
+
+    box.addEventListener('paste', (e) => {
+      e.preventDefault();
+      const pasted = ((e.clipboardData || window.clipboardData).getData('text') || '').replace(/\D/g, '').slice(0, 6);
+      if (!pasted) return;
+      digits.forEach((d, i) => {
+        d.value = pasted[i] || '';
+        d.classList.remove('is-invalid');
+      });
+      const focusIdx = Math.min(digits.length - 1, pasted.length);
+      if (digits[focusIdx]) digits[focusIdx].focus();
+      syncBoxFilledStates();
+    });
+  });
+
+  if (digits[0]) {
+    digits[0].focus();
+  }
+
+  // Expiry & Resend Cooldown Timers
+  function formatMMSS(sec) {
+    const s = Math.max(0, sec);
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return String(m).padStart(2, '0') + ':' + String(r).padStart(2, '0');
+  }
+
+  function tickTimers() {
+    if (expiryDisplay) {
+      if (expirySeconds > 0) {
+        expiryDisplay.textContent = formatMMSS(expirySeconds);
+        if (expiryPill) expiryPill.classList.remove('is-expired');
+        expirySeconds -= 1;
+      } else {
+        expiryDisplay.textContent = 'Expired';
+        if (expiryPill) expiryPill.classList.add('is-expired');
+      }
+    }
+    if (resendBtn && resendText) {
+      if (cooldownSeconds > 0) {
+        resendBtn.disabled = true;
+        resendText.textContent = 'Resend OTP (' + cooldownSeconds + 's)';
+        cooldownSeconds -= 1;
+      } else {
+        resendBtn.disabled = false;
+        resendText.textContent = 'Resend OTP';
+      }
+    }
+  }
+  tickTimers();
+  setInterval(tickTimers, 1000);
+
+  if (resendBtn) {
+    resendBtn.addEventListener('click', async () => {
+      if (resendBtn.disabled) return;
+      const em = emailInput ? emailInput.value.trim() : '';
+      if (!em) {
+        showFeedback('Please enter your email address first.', 'warning');
+        if (emailInput) emailInput.focus();
+        return;
+      }
+      resendBtn.disabled = true;
+      if (resendText) resendText.textContent = 'Sending...';
+      try {
+        const res = await fetch('/auth/resend-otp', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+            'Accept': 'application/json'
+          },
+          credentials: 'include',
+          body: JSON.stringify({ email: em })
+        });
+        const data = await res.json().catch(() => null);
+        if (res.ok && data && data.success) {
+          cooldownSeconds = Number(data.cooldown || 60);
+          expirySeconds = Number(data.expiry_seconds || 600);
+          digits.forEach((d) => { d.value = ''; d.classList.remove('is-invalid', 'is-filled'); });
+          syncBoxFilledStates();
+          if (digits[0]) digits[0].focus();
+          showFeedback(data.message || 'Verification OTP sent to your email.', 'success');
+        } else {
+          if (data && typeof data.cooldown === 'number' && data.cooldown > 0) {
+            cooldownSeconds = data.cooldown;
+          }
+          showFeedback((data && data.message) || 'Unable to resend OTP right now.', 'danger');
+        }
+      } catch (_) {
+        showFeedback('Network error while requesting OTP.', 'danger');
+      } finally {
+        tickTimers();
+      }
+    });
+  }
+
+  if (form) {
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const otpVal = getOtpValue();
+      const em = emailInput ? emailInput.value.trim() : '';
+      if (!em) {
+        showFeedback('Please enter your registered email address.', 'danger');
+        return;
+      }
+      if (otpVal.length !== 6) {
+        triggerErrorShake('Please enter all 6 digits of your verification OTP.');
+        return;
+      }
+
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.classList.add('is-verifying');
+      }
+      if (submitText) submitText.textContent = 'Verifying OTP...';
+
+      try {
+        const fd = new FormData(form);
+        fd.set('otp', otpVal);
+        const res = await fetch(form.getAttribute('action'), {
+          method: 'POST',
+          body: fd,
+          headers: {
+            'X-Requested-With': 'XMLHttpRequest',
+            'Accept': 'application/json'
+          },
+          credentials: 'include'
+        });
+        const data = await res.json().catch(() => null);
+        if (res.ok && data && data.success) {
+          triggerSuccessState(data.message || 'Email verified successfully!');
+          setTimeout(() => {
+            window.location.href = data.redirect_url || '/auth/login';
+          }, 900);
+          return;
+        }
+        triggerErrorShake((data && data.message) || 'Invalid or expired OTP code.');
+      } catch (_) {
+        triggerErrorShake('Network error while verifying OTP.');
+      } finally {
+        if (submitBtn && !digits[0]?.classList.contains('is-valid')) {
+          submitBtn.disabled = false;
+          submitBtn.classList.remove('is-verifying');
+          if (submitText) submitText.textContent = 'Verify OTP & Create Account';
+        }
+      }
+    });
+  }
+});
+</script>
+{% endblock %}

@@ -1,12 +1,26 @@
 from datetime import datetime
-from flask import Blueprint, render_template, request, redirect, url_for, session, flash, g, jsonify
+import json
+from flask import Blueprint, render_template, request, redirect, url_for, session, flash, g, jsonify, current_app
 from sqlalchemy.exc import IntegrityError
+from werkzeug.security import generate_password_hash
 from app import db
 from app.models.user import User
+from app.models.email_log import OtpVerification
 from app.utils.helpers import validate_email, validate_mobile_number, validate_password_strength
 from app.utils.decorators import _is_api_or_ajax
 from app.services.audit_service import log_action
 from app.services.user_service import check_duplicate_user_contacts, resolve_duplicate_integrity_error, duplicate_title_for_field
+from app.services.email_service import (
+    is_smtp_configured,
+    generate_and_send_otp,
+    verify_otp_code,
+    create_password_reset_token,
+    validate_password_reset_token,
+    get_app_base_url,
+    send_account_verified_email,
+    send_password_reset_email,
+    send_password_changed_email,
+)
 
 auth_bp = Blueprint('auth', __name__)
 
@@ -35,7 +49,23 @@ def login():
         user = User.query.filter(
             (User.email == login_id.lower()) | (User.mobile_number == login_id)
         ).first()
-        
+
+        if not user:
+            pending_otp = (
+                OtpVerification.query.filter(
+                    OtpVerification.email == login_id.lower(),
+                    OtpVerification.purpose == 'verify_email',
+                    OtpVerification.consumed_at.is_(None),
+                    OtpVerification.pending_payload.isnot(None),
+                )
+                .order_by(OtpVerification.id.desc())
+                .first()
+            )
+            if pending_otp and is_smtp_configured():
+                session['pending_otp_email'] = pending_otp.email
+                flash("Please verify your email OTP first to create and activate your account.", "warning")
+                return redirect(url_for('auth.verify_otp', email=pending_otp.email))
+
         if not user or not user.check_password(password):
             flash("Invalid credentials. Please verify your email/mobile and password.", "danger")
             return render_template('public/login.html', login_id=login_id)
@@ -43,6 +73,12 @@ def login():
         if not user.is_active:
             flash("Your account has been deactivated. Please contact municipal administration.", "danger")
             return render_template('public/login.html', login_id=login_id)
+
+        if not getattr(user, 'is_email_verified', True) and is_smtp_configured():
+            session['pending_otp_email'] = user.email
+            session['pending_otp_name'] = user.full_name
+            flash("Please verify your email address using the 6-digit OTP sent to your inbox before signing in.", "warning")
+            return redirect(url_for('auth.verify_otp'))
             
         # Check if user is required to reset password on initial login
         if user.is_password_reset_required:
@@ -169,6 +205,35 @@ def register():
         if dup_msg:
             return _reg_error(dup_msg, dup_field, duplicate_title_for_field(dup_field))
 
+        smtp_enabled = is_smtp_configured()
+        if smtp_enabled:
+            pending_data = {
+                'full_name': full_name,
+                'email': email,
+                'mobile_number': mobile,
+                'password_hash': generate_password_hash(password),
+                'address': address if address else None,
+                'city': city if city else 'City Centre',
+                'ward_number': ward_number if ward_number else 'Ward 1',
+                'preferred_language': getattr(g, 'active_lang', None) or session.get('lang') or 'en',
+            }
+            otp_ok, otp_msg, _wait = generate_and_send_otp(purpose='verify_email', pending_user_data=pending_data)
+            if not otp_ok:
+                err_msg = f"Unable to send verification OTP email right now ({otp_msg}). Your account was not created yet. Please try again."
+                if is_ajax:
+                    return jsonify({'success': False, 'message': err_msg, 'title': 'Verification Email Failed'}), 502
+                flash(err_msg, "danger")
+                return render_template('public/register.html')
+
+            session['pending_otp_email'] = email
+            session['pending_otp_name'] = full_name
+            verify_target = url_for('auth.verify_otp', email=email)
+            msg = "We sent a 6-digit verification OTP to your email address. Enter the OTP to create your account."
+            if is_ajax:
+                return jsonify({'success': True, 'message': msg, 'redirect': verify_target, 'redirect_url': verify_target}), 200
+            flash(msg, "info")
+            return redirect(verify_target)
+
         new_user = User(
             role='citizen',
             full_name=full_name,
@@ -177,7 +242,8 @@ def register():
             address=address if address else None,
             city=city if city else 'City Centre',
             ward_number=ward_number if ward_number else 'Ward 1',
-            is_active=True
+            is_active=True,
+            is_email_verified=True,
         )
         new_user.set_password(password)
         try:
@@ -188,7 +254,7 @@ def register():
             return _reg_error(err_msg, err_field, duplicate_title_for_field(err_field))
         
         log_action(new_user.id, 'CITIZEN_REGISTER', 'user', new_user.id)
-        
+
         msg = "Registration successful! You may now sign in with your credentials."
         if is_ajax:
             return jsonify({'success': True, 'message': msg, 'redirect_url': url_for('auth.login')}), 200
@@ -216,13 +282,194 @@ def logout():
         resp.set_cookie('sccmt_lang_explicit', '0', max_age=31536000, path='/', samesite='Lax')
     return resp
 
+@auth_bp.route('/verify-otp', methods=['GET', 'POST'])
+def verify_otp():
+    is_ajax = _is_api_or_ajax()
+    email = (request.values.get('email') or session.get('pending_otp_email') or '').strip().lower()
+    if request.method == 'POST':
+        otp_code = (request.form.get('otp') or '').strip()
+        if not otp_code:
+            otp_code = ''.join((request.form.get(f'otp_{i}') or '').strip() for i in range(6))
+
+        if not email:
+            msg = "Session expired. Please sign in or register again to verify your email."
+            if is_ajax:
+                return jsonify({'success': False, 'message': msg}), 400
+            flash(msg, "warning")
+            return redirect(url_for('auth.login'))
+
+        ok, msg, verified_user = verify_otp_code(email, otp_code, purpose='verify_email')
+        if ok:
+            session.pop('pending_otp_email', None)
+            session.pop('pending_otp_name', None)
+            if verified_user:
+                from app.models.audit import AuditLog
+                has_reg_log = AuditLog.query.filter_by(
+                    user_id=verified_user.id, action='CITIZEN_REGISTER'
+                ).first()
+                if not has_reg_log:
+                    log_action(verified_user.id, 'CITIZEN_REGISTER', 'user', verified_user.id)
+                log_action(verified_user.id, 'EMAIL_OTP_VERIFIED', 'user', verified_user.id)
+                try:
+                    send_account_verified_email(verified_user)
+                except Exception:
+                    pass
+            next_url = url_for('auth.login')
+            if is_ajax:
+                return jsonify({'success': True, 'message': msg, 'redirect_url': next_url}), 200
+            flash(msg, "success")
+            return redirect(next_url)
+
+        if is_ajax:
+            return jsonify({'success': False, 'message': msg}), 400
+        flash(msg, "danger")
+
+    cooldown_secs = int(current_app.config.get('OTP_RESEND_COOLDOWN_SECONDS', 60))
+    expiry_secs = int(current_app.config.get('OTP_EXPIRY_SECONDS', 600))
+    cooldown_remaining = 0
+    expiry_remaining = 0
+    if email:
+        latest = (
+            OtpVerification.query.filter_by(email=email, purpose='verify_email', consumed_at=None)
+            .order_by(OtpVerification.id.desc())
+            .first()
+        )
+        now = datetime.utcnow()
+        if latest:
+            if latest.last_sent_at:
+                cooldown_remaining = max(0, int(cooldown_secs - (now - latest.last_sent_at).total_seconds()))
+            if latest.expires_at:
+                expiry_remaining = max(0, int((latest.expires_at - now).total_seconds()))
+
+    return render_template(
+        'public/verify_otp.html',
+        email=email,
+        full_name=session.get('pending_otp_name', ''),
+        cooldown_remaining=cooldown_remaining,
+        expiry_remaining=expiry_remaining or expiry_secs,
+        smtp_configured=is_smtp_configured(),
+    )
+
+
+@auth_bp.route('/resend-otp', methods=['POST'])
+def resend_otp():
+    email = (request.form.get('email') or (request.get_json(silent=True) or {}).get('email') or session.get('pending_otp_email') or '').strip().lower()
+    if not email:
+        return jsonify({'success': False, 'message': 'Email address is required to resend OTP.'}), 400
+    if not is_smtp_configured():
+        return jsonify({'success': False, 'message': 'SMTP email service is not configured. Contact administration.'}), 503
+
+    user = User.query.filter_by(email=email, is_active=True).first()
+    if user:
+        if getattr(user, 'is_email_verified', True):
+            return jsonify({'success': False, 'message': 'This email address is already verified. Please sign in.'}), 400
+        session['pending_otp_email'] = user.email
+        session['pending_otp_name'] = user.full_name
+        ok, msg, wait_secs = generate_and_send_otp(user, purpose='verify_email', is_resend=True)
+    else:
+        pending_rec = (
+            OtpVerification.query.filter(
+                OtpVerification.email == email,
+                OtpVerification.purpose == 'verify_email',
+                OtpVerification.pending_payload.isnot(None),
+            )
+            .order_by(OtpVerification.id.desc())
+            .first()
+        )
+        if not pending_rec:
+            return jsonify({'success': False, 'message': 'No pending registration found for this email address. Please register again.'}), 404
+        try:
+            pending_data = json.loads(pending_rec.pending_payload)
+        except Exception:
+            pending_data = None
+        if not pending_data:
+            return jsonify({'success': False, 'message': 'Pending registration expired. Please register again.'}), 404
+        session['pending_otp_email'] = email
+        session['pending_otp_name'] = pending_data.get('full_name', '')
+        ok, msg, wait_secs = generate_and_send_otp(purpose='verify_email', pending_user_data=pending_data, is_resend=True)
+    if ok:
+        return jsonify({
+            'success': True,
+            'message': msg,
+            'cooldown': wait_secs,
+            'expiry_seconds': int(current_app.config.get('OTP_EXPIRY_SECONDS', 600)),
+        }), 200
+    status_code = 429 if wait_secs > 0 else 503
+    return jsonify({'success': False, 'message': msg, 'cooldown': wait_secs}), status_code
+
+
 @auth_bp.route('/forgot-password', methods=['GET', 'POST'])
 def forgot_password():
     if request.method == 'POST':
         login_id = request.form.get('login_id', '').strip()
-        flash("If an active account exists with the provided details, password reset instructions have been dispatched.", "info")
+        if not login_id:
+            flash("Please enter your registered email address or mobile number.", "danger")
+            return render_template('public/forgot_password.html')
+
+        if not is_smtp_configured():
+            flash("Email delivery service is currently unavailable. Please try again later or contact administration.", "danger")
+            return render_template('public/forgot_password.html', login_id=login_id), 503
+
+        user = User.query.filter(
+            (User.email == login_id.lower()) | (User.mobile_number == login_id)
+        ).first()
+
+        if user and user.is_active and user.email:
+            raw_token, expiry_mins = create_password_reset_token(user)
+            reset_url = f"{get_app_base_url()}{url_for('auth.reset_password', token=raw_token)}"
+            ok, err = send_password_reset_email(user, reset_url, expiry_minutes=expiry_mins)
+            if not ok:
+                flash("Unable to send password reset email right now. Please try again shortly.", "danger")
+                return render_template('public/forgot_password.html', login_id=login_id), 502
+            log_action(user.id, 'PASSWORD_RESET_REQUESTED', 'user', user.id)
+
+        flash("If an active account exists with the provided details, password reset instructions have been sent to your registered email.", "info")
         return redirect(url_for('auth.login'))
     return render_template('public/forgot_password.html')
+
+
+@auth_bp.route('/reset-password/<token>', methods=['GET', 'POST'])
+def reset_password(token):
+    token_row, err_msg = validate_password_reset_token(token)
+    if not token_row:
+        flash(err_msg or "Invalid or expired password reset link.", "danger")
+        return redirect(url_for('auth.forgot_password'))
+
+    user = User.query.get(token_row.user_id)
+    if request.method == 'POST':
+        new_password = request.form.get('new_password', '')
+        confirm_password = request.form.get('confirm_password', '')
+
+        if not new_password or not confirm_password:
+            flash("Please enter and confirm your new password.", "danger")
+            return render_template('public/reset_password.html', token=token, user=user)
+
+        if new_password != confirm_password:
+            flash("Passwords do not match.", "danger")
+            return render_template('public/reset_password.html', token=token, user=user)
+
+        valid_pw, pw_msg = validate_password_strength(new_password)
+        if not valid_pw:
+            flash(pw_msg, "danger")
+            return render_template('public/reset_password.html', token=token, user=user)
+
+        now = datetime.utcnow()
+        user.set_password(new_password)
+        user.is_password_reset_required = False
+        user.password_changed_at = now
+        token_row.used_at = now
+        db.session.commit()
+
+        log_action(user.id, 'PASSWORD_RESET_TOKEN', 'user', user.id, details={'role': user.role})
+        try:
+            send_password_changed_email(user, changed_at=now)
+        except Exception:
+            pass
+
+        flash("Your password has been updated successfully. Please sign in with your new password.", "success")
+        return redirect(url_for('auth.login'))
+
+    return render_template('public/reset_password.html', token=token, user=user)
 
 @auth_bp.route('/force-reset-password', methods=['GET', 'POST'])
 def force_reset_password():
@@ -259,8 +506,12 @@ def force_reset_password():
         user.password_changed_at = datetime.utcnow()
         user.last_login_at = datetime.utcnow()
         db.session.commit()
-        
+
         log_action(user.id, 'PASSWORD_RESET_INITIAL', 'user', user.id, details={'role': user.role})
+        try:
+            send_password_changed_email(user, changed_at=user.password_changed_at)
+        except Exception:
+            pass
         
         # Log user in directly and route to their dashboard
         from app.utils.translations import SUPPORTED_LANGUAGES

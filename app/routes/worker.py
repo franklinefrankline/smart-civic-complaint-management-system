@@ -317,6 +317,34 @@ def task_detail(complaint_id):
                     commit=False,
                 )
                 db.session.commit()
+                try:
+                    from app.services.email_service import (
+                        send_complaint_status_updated_email,
+                        notify_complaint_officers_by_email,
+                        notify_admins_by_email,
+                    )
+                    send_complaint_status_updated_email(
+                        complaint, old_status, 'In Progress',
+                        remarks=start_remarks, updated_at=complaint.updated_at,
+                    )
+                    notify_complaint_officers_by_email(
+                        complaint,
+                        event_category='status_changed',
+                        alert_title=f"Work Started: {complaint.complaint_ref}",
+                        alert_summary=f"Technician {g.user.full_name} started field work on '{complaint.title}'.",
+                        actor_name=g.user.full_name,
+                        details_note=start_remarks,
+                    )
+                    notify_admins_by_email(
+                        event_category='status_changed',
+                        alert_title=f"Work In Progress: {complaint.complaint_ref}",
+                        alert_summary=f"Technician {g.user.full_name} marked {complaint.complaint_ref} In Progress.",
+                        complaint=complaint,
+                        actor_name=g.user.full_name,
+                        details_note=start_remarks,
+                    )
+                except Exception:
+                    pass
                 success_msg = "Task marked In Progress."
 
             elif action == 'update_progress':
@@ -493,6 +521,35 @@ def task_detail(complaint_id):
                     commit=False,
                 )
                 db.session.commit()
+                try:
+                    from app.services.email_service import (
+                        send_complaint_status_updated_email,
+                        notify_complaint_officers_by_email,
+                        notify_admins_by_email,
+                    )
+                    send_complaint_status_updated_email(
+                        complaint, old_status, 'Verification Pending',
+                        remarks=comp_remarks, updated_at=complaint.updated_at,
+                    )
+                    notify_complaint_officers_by_email(
+                        complaint,
+                        event_category='work_completed',
+                        alert_title=f"Work Submitted for Verification: {complaint.complaint_ref}",
+                        alert_summary=f"Technician {g.user.full_name} completed work on '{complaint.title}' and submitted verification evidence.",
+                        actor_name=g.user.full_name,
+                        details_note=remarks,
+                        action_label='Verify Work',
+                    )
+                    notify_admins_by_email(
+                        event_category='work_completed',
+                        alert_title=f"Work Completion Submitted: {complaint.complaint_ref}",
+                        alert_summary=f"Technician {g.user.full_name} submitted completion evidence for {complaint.complaint_ref}.",
+                        complaint=complaint,
+                        actor_name=g.user.full_name,
+                        details_note=remarks,
+                    )
+                except Exception:
+                    pass
                 success_msg = "Work submitted successfully! Now pending officer verification."
 
             if is_ajax:
@@ -597,6 +654,12 @@ def profile():
             user.is_password_reset_required = False
             user.password_changed_at = datetime.utcnow()
         db.session.commit()
+        if new_password:
+            try:
+                from app.services.email_service import send_password_changed_email
+                send_password_changed_email(user, changed_at=user.password_changed_at)
+            except Exception:
+                pass
         msg = "Worker profile updated successfully."
         if _is_api_or_ajax():
             return jsonify({'success': True, 'message': msg})
