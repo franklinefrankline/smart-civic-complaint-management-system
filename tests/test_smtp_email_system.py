@@ -204,15 +204,18 @@ class SmtpEmailSystemTestCase(unittest.TestCase):
         text_part = parsed.get_body(preferencelist=('plain',))
         html_str = html_part.get_content() if html_part else ''
         text_str = text_part.get_content() if text_part else ''
+        is_pw_reset = 'Password Reset Request' in (msg_entry.get('subject') or '')
         if html_str:
             self.assertIn('https://sccmt.vercel.app/static/img/scf-logo.png', html_str)
             self.assertIn('width="70" height="40"', html_str)
-            self.assertNotIn('127.0.0.1', html_str)
-            self.assertNotIn('http://localhost', html_str)
+            if not is_pw_reset:
+                self.assertNotIn('127.0.0.1', html_str)
+                self.assertNotIn('http://localhost', html_str)
             self.assertNotIn('civic-desk@gov.portal', html_str)
             self.assertNotIn('1800-425-0000', html_str)
         if text_str:
-            self.assertNotIn('http://localhost', text_str)
+            if not is_pw_reset:
+                self.assertNotIn('http://localhost', text_str)
             self.assertNotIn('civic-desk@gov.portal', text_str)
             self.assertNotIn('1800-425-0000', text_str)
         return html_str, text_str
@@ -344,6 +347,11 @@ class SmtpEmailSystemTestCase(unittest.TestCase):
         m_tok = re.search(r'/auth/reset-password/([A-Za-z0-9_\-]+)', text_b)
         self.assertIsNotNone(m_tok)
         token = m_tok.group(1)
+
+        # GET reset page directly returns 200 (never 404)
+        get_rp = self.client.get(f'/auth/reset-password/{token}')
+        self.assertEqual(get_rp.status_code, 200)
+        self.assertIn(b'Set a New Password', get_rp.data)
 
         # 2. Submit new password using token
         rp_res = self.client.post(f'/auth/reset-password/{token}', data={

@@ -416,7 +416,12 @@ def forgot_password():
 
         if user and user.is_active and user.email:
             raw_token, expiry_mins = create_password_reset_token(user)
-            reset_url = f"{get_app_base_url()}{url_for('auth.reset_password', token=raw_token)}"
+            # Token is stored in this instance's DB: locally route reset link back to the local origin so it resolves cleanly
+            if not current_app.config.get('IS_CLOUD') and (request.host or '').lower().startswith(('127.0.0.1', 'localhost')):
+                reset_base = request.host_url.rstrip('/')
+            else:
+                reset_base = get_app_base_url()
+            reset_url = f"{reset_base}{url_for('auth.reset_password', token=raw_token)}"
             ok, err = send_password_reset_email(user, reset_url, expiry_minutes=expiry_mins)
             if not ok:
                 flash("Unable to send password reset email right now. Please try again shortly.", "danger")
